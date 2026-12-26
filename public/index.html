@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="theme-color" content="#14161c" />
+		<title>dots</title>
+		<link rel="manifest" href="/manifest.webmanifest" />
+		<link rel="icon" href="/icons/icon-192.png" />
+		<link rel="stylesheet" href="/style.css" />
+		<script src="/app.js" type="module"></script>
+	</head>
+	<body>
+		<header class="top">
+			<button class="brand" id="home" type="button"><span class="logo"></span>dots</button>
+			<div class="status" id="status"></div>
+			<button class="ghost" id="inbox-btn" type="button">Inbox <span class="badge" id="unread" hidden></span></button>
+		</header>
+		<div class="waiting" id="waiting" hidden></div>
+		<div class="layout">
+			<aside class="side">
+				<button class="primary wide" id="new-dot" type="button">+ New dot</button>
+				<ul class="dot-list" id="dot-list"></ul>
+			</aside>
+			<main class="main" id="main"></main>
+		</div>
+
+		<dialog id="editor">
+			<form method="dialog" id="editor-form">
+				<h2 id="editor-title">New dot</h2>
+				<label>Name <input name="name" maxlength="60" required /></label>
+				<label>Goal <textarea name="goal" rows="6" maxlength="4000" required></textarea></label>
+				<div class="row">
+					<label>Runs
+						<select name="every">
+							<option value="">Only when I ask</option>
+							<option value="15">Every 15 minutes</option>
+							<option value="30">Every 30 minutes</option>
+							<option value="60">Every hour</option>
+							<option value="180">Every 3 hours</option>
+							<option value="360">Every 6 hours</option>
+							<option value="720">Every 12 hours</option>
+							<option value="1440">Every day</option>
+							<option value="10080">Every week</option>
+						</select>
+					</label>
+					<label>Tools
+						<select name="toolset">
+							<option value="basic">Web search</option>
+							<option value="apply">Job applying (browser)</option>
+						</select>
+					</label>
+					<label class="check"><input type="checkbox" name="enabled" checked /> Enabled</label>
+				</div>
+				<p class="error" id="editor-error" hidden></p>
+				<div class="actions">
+					<button type="button" class="ghost" id="editor-cancel">Cancel</button>
+					<button type="submit" class="primary" value="save">Save</button>
+				</div>
+			</form>
+		</dialog>
+	</body>
+</html>

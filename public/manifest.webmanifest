@@ -1,0 +1,11 @@
+{
+	"name": "job agent",
+	"short_name": "job agent",
+	"description": "Scheduled AI agent panel",
+	"id": "/",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
+	"background_color": "#14161c",
+	"theme_color": "#14161c"
+}

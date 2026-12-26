@@ -1,0 +1,165 @@
+cabal-version:      3.0
+name:               dots
+version:            0.1.0
+synopsis:           Job application agent
+build-type:         Simple
+extra-source-files: src/Dots/snapshot.js
+
+common shared
+  default-language: GHC2021
+  default-extensions: OverloadedStrings
+  ghc-options:      -O1 -Wall -Wno-name-shadowing -Wno-unused-do-bind
+
+library
+  import:           shared
+  hs-source-dirs:   src
+  exposed-modules:  Dots.Types
+                    Dots.Keys
+                    Dots.Applications
+                    Dots.Config
+                    Dots.Store
+                    Dots.Human
+                    Dots.Runner
+                    Dots.Server
+                    Dots.Llm
+                    Dots.Context
+                    Dots.Net
+                    Dots.Tools
+                    Dots.Agent
+                    Dots.Cdp
+                    Dots.View
+                    Dots.Browser
+                    Dots.Profile
+                    Dots.Apply
+  build-depends:    base >=4.18 && <5,
+                    aeson,
+                    async,
+                    bytestring,
+                    containers,
+                    directory,
+                    filepath,
+                    http-client,
+                    http-client-tls,
+                    http-types,
+                    network,
+                    network-uri,
+                    bson,
+                    mongoDB,
+                    process,
+                    scientific,
+                    sqlite-simple,
+                    stm,
+                    template-haskell,
+                    text,
+                    time,
+                    unicode-transforms,
+                    unix,
+                    uuid,
+                    vector,
+                    wai,
+                    warp,
+                    websockets
+
+executable dots
+  import:           shared
+  main-is:          Main.hs
+  hs-source-dirs:   app
+  ghc-options:      -threaded
+  build-depends:    base >=4.18 && <5,
+                    dots,
+                    async,
+                    directory,
+                    filepath,
+                    http-client,
+                    http-client-tls,
+                    network-uri,
+                    stm,
+                    text,
+                    time,
+                    unix,
+                    warp
+
+test-suite dots-test
+  import:           shared
+  type:             exitcode-stdio-1.0
+  main-is:          Spec.hs
+  hs-source-dirs:   test
+  ghc-options:      -threaded
+  other-modules:    Dots.KeysSpec
+                    Dots.ConfigSpec
+                    Dots.StoreSpec
+                    Dots.HumanSpec
+                    Dots.RunnerSpec
+                    Dots.ServerSpec
+                    Dots.LlmSpec
+                    Dots.ContextSpec
+                    Dots.NetSpec
+                    Dots.ToolsSpec
+                    Dots.AgentSpec
+                    Dots.ViewSpec
+                    Dots.ProfileSpec
+                    Dots.ApplySpec
+                    Dots.Fakes
+  build-depends:    base >=4.18 && <5,
+                    dots,
+                    hspec,
+                    aeson,
+                    async,
+                    bytestring,
+                    http-client,
+                    http-types,
+                    network,
+                    network-uri,
+                    scientific,
+                    stm,
+                    wai,
+                    wai-extra,
+                    warp,
+                    directory,
+                    filepath,
+                    process,
+                    sqlite-simple,
+                    temporary,
+                    text,
+                    time,
+                    vector,
+                    containers,
+                    unix
+  build-tool-depends: hspec-discover:hspec-discover
+
+test-suite dots-integration
+  import:           shared
+  type:             exitcode-stdio-1.0
+  main-is:          Main.hs
+  hs-source-dirs:   test/integration, test
+  other-modules:    MongoConnectSpec
+                    ApplicationsSpec
+                    Site
+                    CdpSpec
+                    BrowserSpec
+                    SmokeSpec
+                    LiveApplySpec
+                    Dots.Fakes
+  ghc-options:      -threaded
+  build-depends:    base >=4.18 && <5,
+                    dots,
+                    hspec,
+                    aeson,
+                    async,
+                    bson,
+                    bytestring,
+                    containers,
+                    directory,
+                    filepath,
+                    http-client,
+                    http-types,
+                    network,
+                    network-uri,
+                    process,
+                    stm,
+                    temporary,
+                    text,
+                    time,
+                    wai,
+                    wai-extra,
+                    warp
