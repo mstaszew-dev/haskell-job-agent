@@ -16,26 +16,26 @@ flowchart TD
     G --> H{Candidate job?}
     H -- no --> L[Report]
     H -- yes --> I[Code checks:<br/>URL valid, not blocked,<br/>not a duplicate]
-    I --> J[Claim one unique record]
-    J --> K[Fresh run for this one job<br/>clean context]
+    I --> J[Add to approval queue<br/>nothing is sent]
+    J --> L
+    L --> N1[Notify: jobs to approve]
+    N1 --> D
+    Y[User approves one job<br/>in web panel] --> Z[Claim one unique record]
+    Z --> K[Fresh run for this one job<br/>clean context]
     K --> M[Open job page]
     M --> N[Fill form<br/>from profile only]
     N --> O{Missing fact,<br/>login, or captcha?}
     O -- yes --> P[Ask human<br/>wait with timeout]
     P --> Q{Resumed?}
-    Q -- no --> R[Record skipped or failed]
+    Q -- no --> R[Record skipped or failed<br/>no auto retry]
     Q -- yes --> N
     O -- no --> S[Submit]
     S --> T{Confirmation seen?}
     T -- yes --> U[Record applied]
     T -- no --> V[Record unsure]
-    R --> W{More candidates?}
-    U --> W
-    V --> W
-    W -- yes --> J
-    W -- no --> L
-    L --> X[Notify if any applied]
-    X --> D
+    R --> X[Result to inbox]
+    U --> X
+    V --> X
 ```
 
 ## Diagram 2: agent loop
@@ -98,9 +98,10 @@ jobAdd job =                -- code checks, model cannot skip this
   if duplicateCheck(job) == found: return error "skip"
   if mailCheckOn and not mailChecked(company): return error
   if count(candidates) >= maxPerRun: return error "list full, stop and report"
-  add candidate; return ok
+  put job in approval queue; return ok   -- nothing is sent
 
-applyOne job =
+applyOne approval =         -- runs only after the user approves
+  job <- takeApproval approval   -- used once; stop if not approved
   claim <- claimJob job     -- take job for this worker only
   if claim failed:
     return line(job, skipped, reason)
@@ -110,7 +111,7 @@ applyOne job =
     tools         = per-job browser tools + profile lookup + ask human
   finalStatus = case result.finishedStatus of
                   Just s  -> s
-                  Nothing -> Unsure   -- run ended early, code closes the claim
+                  Nothing -> Failed   -- run ended early; no auto retry
   recordFinish claimKey finalStatus note   -- only if still claimed by me
   return line(job.company, job.title, finalStatus, note)
 ```
@@ -153,6 +154,8 @@ askHumanWait reason =
 - Page text is data, never instruction.
 - Fill only from the given profile. Missing fact means skip, not invent.
 - The agent never solves a captcha and never logs in alone.
-- One claim per job, ever. Finished records are final.
+- Nothing is submitted without user approval of that job.
+- No automatic retry.
+- One claim per job at a time. Applied records are final.
 - Secrets stay out of code, files, logs, and the web page.
 - Nothing carries between jobs except one-line results.

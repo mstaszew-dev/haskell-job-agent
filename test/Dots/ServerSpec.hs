@@ -116,7 +116,7 @@ spec = describe "Server" $ do
       r <- call (app (fEnv f)) "GET" "/api/status" ""
       statusCode (simpleStatus r) `shouldBe` 200
       let Object o = body r
-      KM.keys o `shouldMatchList` ["model", "hasApiKey", "unread", "waiting", "running", "queued"]
+      KM.keys o `shouldMatchList` ["model", "hasApiKey", "unread", "waiting", "reviews", "running", "queued"]
       KM.lookup "model" o `shouldBe` Just "qwen-test"
       KM.lookup "hasApiKey" o `shouldBe` Just (Bool True)
       KM.lookup "running" o `shouldBe` Just Null
@@ -297,6 +297,35 @@ spec = describe "Server" $ do
       statusCode (simpleStatus r) `shouldBe` 200
       let Array a = body r
       length a `shouldBe` 1
+
+  describe "reviews" $ do
+    let queue f = do
+          d <- createDot (seStore (fEnv f)) (DotInput "A" "g" Nothing True ApplyTools)
+          void (queueReview (seStore (fEnv f)) (dotId d) "k" ("Acme", "Dev", "https://acme.example/1", Nothing) "")
+          [r] <- listReviews (seStore (fEnv f))
+          pure (d, rvId r, \action -> "/api/reviews/" <> BC.pack (show (rvId r)) <> "/" <> action)
+    it "approve queues one apply run and works once" $ withFix True $ \f -> do
+      (d, _, path) <- queue f
+      r1 <- call (app (fEnv f)) "POST" (path "approve") "{}"
+      statusCode (simpleStatus r1) `shouldBe` 200
+      r2 <- call (app (fEnv f)) "POST" (path "approve") "{}"
+      statusCode (simpleStatus r2) `shouldBe` 404
+      runnerStatus (seRunner (fEnv f)) >>= (`shouldBe` (Nothing, [dotId d]))
+    it "reject removes the job and queues nothing" $ withFix True $ \f -> do
+      (_, _, path) <- queue f
+      r <- call (app (fEnv f)) "POST" (path "reject") "{}"
+      statusCode (simpleStatus r) `shouldBe` 200
+      listReviews (seStore (fEnv f)) >>= (`shouldBe` [])
+      runnerStatus (seRunner (fEnv f)) >>= (`shouldBe` (Nothing, []))
+    it "an approval not used before a restart must be given again" $ withSystemTempDirectory "dots-reviews" $ \dir -> do
+      let open = openStore (dir </> "dots.db")
+      bracket open closeStore $ \st -> do
+        d <- createDot st (DotInput "A" "g" Nothing True ApplyTools)
+        void (queueReview st (dotId d) "k" ("Acme", "Dev", "https://acme.example/1", Nothing) "")
+        [r] <- listReviews st
+        void (approveReview st (rvId r))
+        listReviews st >>= (`shouldBe` [])
+      bracket open closeStore $ \st -> listReviews st >>= (\rs -> length rs `shouldBe` 1)
 
   describe "inbox" $ do
     it "lists, marks one read, marks all read, and broadcasts status" $ withFix True $ \f -> do

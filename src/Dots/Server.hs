@@ -103,8 +103,9 @@ statusValue env = do
   unread <- unreadCount (seStore env)
   waiting <- gateList (seGate env)
   (running, queued) <- runnerStatus (seRunner env)
+  reviews <- listReviews (seStore env)
   pure (object
-    [ "model" .= seModelName env, "hasApiKey" .= ok, "unread" .= unread
+    [ "reviews" .= reviews, "model" .= seModelName env, "hasApiKey" .= ok, "unread" .= unread
     , "waiting" .= waiting, "running" .= running, "queued" .= queued ])
 
 api :: ServerEnv -> Request -> [Text] -> IO Response
@@ -131,6 +132,16 @@ api env req path = case (path, requestMethod req) of
         _ <- enqueue (seRunner env) (Job did (maybe Manual (const Chat) msg) msg)
         pure (jsonResponse 202 (object ["queued" .= True]))
       _ -> notFound
+  (["reviews", i, "approve"], "POST") -> do
+    rid <- maybe notFound pure (readMaybe (T.unpack i))
+    did <- approveReview st rid >>= maybe notFound pure
+    _ <- enqueue (seRunner env) (Job did Approval (Just (T.pack (show rid))))
+    broadcast ch EvStatus
+    ok (object ["approved" .= True])
+  (["reviews", i, "reject"], "POST") -> do
+    rid <- maybe notFound pure (readMaybe (T.unpack i))
+    done <- rejectReview st rid
+    if done then broadcast ch EvStatus >> ok (object ["rejected" .= True]) else notFound
   (["inbox"], "GET") -> listInbox st 100 >>= ok . toJSON
   (["inbox", "read"], "POST") -> markRead st Nothing >> broadcast ch EvStatus >> ok (object ["ok" .= True])
   (["inbox", i, "read"], "POST") -> do

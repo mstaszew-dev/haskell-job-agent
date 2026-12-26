@@ -4,6 +4,7 @@ module Dots.Store
   , listDots, getDot, createDot, updateDot, deleteDot, markRunStarted, remember
   , startRun, finishRun, getRun, listRuns, historyRuns
   , addInbox, listInbox, markRead, unreadCount
+  , queueReview, listReviews, approveReview, rejectReview, takeReview
   ) where
 
 import Control.Concurrent.MVar
@@ -49,12 +50,17 @@ openStore path = do
     , "CREATE TABLE IF NOT EXISTS inbox (\
       \id INTEGER PRIMARY KEY AUTOINCREMENT, dot_id TEXT NOT NULL REFERENCES dots(id) ON DELETE CASCADE, \
       \title TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0)"
+    , "CREATE TABLE IF NOT EXISTS reviews (\
+      \id INTEGER PRIMARY KEY AUTOINCREMENT, dot_id TEXT NOT NULL REFERENCES dots(id) ON DELETE CASCADE, \
+      \job_key TEXT NOT NULL UNIQUE, company TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, source TEXT, \
+      \note TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL)"
     ]
   cols <- query_ c "PRAGMA table_info(dots)" :: IO [(Int, Text, Text, Int, Maybe Text, Int)]
   when (T.pack "toolset" `notElem` [n | (_, n, _, _, _, _) <- cols]) $
     execute_ c "ALTER TABLE dots ADD COLUMN toolset TEXT NOT NULL DEFAULT 'basic'"
   t <- now
   execute c "UPDATE runs SET status = 'error', error = 'Interrupted by restart', finished_at = ? WHERE status = 'running'" (Only t)
+  execute_ c "UPDATE reviews SET state = 'pending' WHERE state = 'approved'"
   store <- Store <$> newMVar c
   empty <- null <$> listDots store
   when empty $ void $ createDot store DotInput
@@ -137,7 +143,7 @@ toRun :: RunRow -> Run
 toRun (i, d, tr, inp, st, o, e, steps, sa, fa) =
   Run i d trig inp status o e (fromMaybe [] (decodeStrict (encodeUtf8 steps))) sa fa
   where
-    trig = case tr of "schedule" -> Schedule; "chat" -> Chat; _ -> Manual
+    trig = case tr of "schedule" -> Schedule; "chat" -> Chat; "approval" -> Approval; _ -> Manual
     status = case st of "done" -> Done; "error" -> Errored; _ -> Running
 
 runGet :: Connection -> Int -> IO (Maybe Run)
@@ -196,3 +202,41 @@ unreadCount :: Store -> IO Int
 unreadCount s = withDb s $ \c -> do
   r <- query_ c "SELECT COUNT(*) FROM inbox WHERE read = 0"
   pure (case r of [Only n] -> n; _ -> 0)
+
+type ReviewRow = (Int, Text, Text, Text, Text, Text, Maybe Text, Text, Text)
+
+reviewSql :: Query
+reviewSql = "SELECT reviews.id, reviews.dot_id, dots.name, reviews.company, reviews.title, reviews.url, reviews.source, reviews.note, reviews.created_at \
+            \FROM reviews JOIN dots ON dots.id = reviews.dot_id "
+
+toReview :: ReviewRow -> Review
+toReview (i, d, dn, co, ti, u, src, n, c) = Review i d dn co ti u src n c
+
+queueReview :: Store -> Text -> Text -> (Text, Text, Text, Maybe Text) -> Text -> IO Bool
+queueReview s d key (company, title, url, source) note = withDb s $ \c -> do
+  t <- now
+  execute c "INSERT OR IGNORE INTO reviews (dot_id, job_key, company, title, url, source, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    (d, key, company, title, url, source, note, t)
+  (> 0) <$> changes c
+
+listReviews :: Store -> IO [Review]
+listReviews s = withDb s $ \c -> map toReview <$> query_ c (reviewSql <> "WHERE reviews.state = 'pending' ORDER BY reviews.id")
+
+approveReview :: Store -> Int -> IO (Maybe Text)
+approveReview s i = withDb s $ \c -> do
+  execute c "UPDATE reviews SET state = 'approved' WHERE id = ? AND state = 'pending'" (Only i)
+  n <- changes c
+  if n == 0
+    then pure Nothing
+    else fmap fromOnly . listToMaybe <$> query c "SELECT dot_id FROM reviews WHERE id = ?" (Only i)
+
+rejectReview :: Store -> Int -> IO Bool
+rejectReview s i = withDb s $ \c -> do
+  execute c "UPDATE reviews SET state = 'rejected' WHERE id = ? AND state = 'pending'" (Only i)
+  (> 0) <$> changes c
+
+takeReview :: Store -> Text -> Int -> IO (Maybe Review)
+takeReview s d i = withDb s $ \c -> do
+  found <- fmap toReview . listToMaybe <$> query c (reviewSql <> "WHERE reviews.id = ? AND reviews.dot_id = ? AND reviews.state = 'approved'") (i, d)
+  mapM_ (\r -> execute c "DELETE FROM reviews WHERE id = ?" (Only (rvId r))) found
+  pure found

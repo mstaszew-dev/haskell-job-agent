@@ -4,7 +4,7 @@ module Dots.ApplySpec (spec) where
 
 import Control.Concurrent (forkIO, threadDelay)
 import Control.Exception (throwIO)
-import Control.Monad (void)
+import Control.Monad (forM_, void)
 import Data.Aeson (Value (..), object, (.=))
 import Data.Bits ((.&.))
 import Data.IORef
@@ -32,9 +32,9 @@ import Dots.Keys (companyTitleKey)
 import Dots.Llm (ChatMsg (..), LlmError (..), Model (..), Reply (..), Role (..), ToolSpec (..))
 import Dots.Profile (digest)
 import Dots.Runner (Job (..))
-import Dots.Store (listInbox, listRuns)
+import Dots.Store (approveReview, listInbox, listReviews, listRuns, rejectReview)
 import Dots.Tools (Tool (..))
-import Dots.Types (Dot (..), InboxItem (..), Run (..), RunStatus (..), Step (..), Toolset (..), Trigger (..))
+import Dots.Types (Dot (..), InboxItem (..), Review (..), Run (..), RunStatus (..), Step (..), Toolset (..), Trigger (..))
 
 -- One fake model for a whole run. Dispatches on the first System message:
 -- finder prompts contain "job finder"; job prompts contain "fill one job application".
@@ -285,6 +285,19 @@ toolByName n tools = case find (\t -> tsName (toolSpec t) == n) tools of
 emDash :: Text
 emDash = "\8212"
 
+approvalJob :: Dot -> Int -> Job
+approvalJob dot i = Job (dotId dot) Approval (Just (T.pack (show i)))
+
+approveAll :: Deps -> ApplyDeps -> Dot -> IO ()
+approveAll deps applyDeps dot = do
+  reviews <- listReviews (dStore deps)
+  forM_ reviews $ \r -> do
+    void (approveReview (dStore deps) (rvId r))
+    runApply deps applyDeps dot (approvalJob dot (rvId r))
+
+inboxText :: Deps -> IO Text
+inboxText deps = T.unlines . map inBody <$> listInbox (dStore deps) 20
+
 spec :: Spec
 spec = describe "Apply" $ do
 
@@ -361,16 +374,20 @@ spec = describe "Apply" $ do
       last results `shouldBe` "List full. Stop now and report."
 
   describe "happy path" $ do
-    it "finder adds 2 jobs, 2 claims, 2 job rows, fresh context, CV 0600 in 0700 dir, one notify" $ withApplyRig $ \rig deps applyDeps fApps fBrowser dot -> do
+    it "finder adds 2 jobs, 2 claims, 2 job rows, fresh context, CV 0600 in 0700 dir, notifies" $ withApplyRig $ \rig deps applyDeps fApps fBrowser dot -> do
       (model, fm) <- fakeModel finderHappy
       runApply deps {dModel = model} applyDeps dot (Job (dotId dot) Manual Nothing)
+      approveAll deps {dModel = model} applyDeps dot
       rows <- runRows deps dot
       length (jobRows rows) `shouldBe` 2
       map runInput (jobRows rows) `shouldSatisfy` (\ins -> Just ("Apply: Acme " <> emDash <> " Backend Developer") `elem` ins && Just ("Apply: Bravo " <> emDash <> " DevOps Engineer") `elem` ins)
       let fr = finderRow rows
       runStatus fr `shouldBe` Done
-      fromMaybe "" (runOutput fr) `shouldSatisfy` (("applied Acme " <> emDash <> " Backend Developer Applied on the site") `T.isInfixOf`)
-      fromMaybe "" (runOutput fr) `shouldSatisfy` (("applied Bravo " <> emDash <> " DevOps Engineer Applied on the site") `T.isInfixOf`)
+      fromMaybe "" (runOutput fr) `shouldSatisfy` (("Acme " <> emDash <> " Backend Developer") `T.isInfixOf`)
+      results <- inboxText deps
+      results `shouldSatisfy` (("applied Acme " <> emDash <> " Backend Developer Applied on the site") `T.isInfixOf`)
+      results `shouldSatisfy` (("applied Bravo " <> emDash <> " DevOps Engineer Applied on the site") `T.isInfixOf`)
+      listReviews (dStore deps) >>= (`shouldBe` [])
       readIORef (faClaimsMade fApps) >>= (`shouldSatisfy` \made -> acmeRef `elem` made && bravoRef `elem` made)
       fins <- readIORef (faFinishLog fApps)
       length [() | (_, FApplied, _, _) <- fins] `shouldBe` 2
@@ -389,7 +406,7 @@ spec = describe "Apply" $ do
       u0 `shouldSatisfy` ("URL: https://acme.example/job/1" `T.isInfixOf`)
       fseen <- readIORef (fmFinderSeen fm)
       map tsName (seenTools (fromMaybe (error "no finder call") (listToMaybe fseen))) `shouldBe`
-        [ "web_search", "browser_open", "browser_read", "browser_find", "browser_click", "browser_back"
+        [ "web_search", "browser_open", "browser_read", "browser_find", "browser_back"
         , "application_check", "email_search", "application_mark_email", "job_add", "ask_human", "remember" ]
       let cvPath = adCvDir applyDeps </> "cv.pdf"
       exists <- doesFileExist cvPath
@@ -401,42 +418,81 @@ spec = describe "Apply" $ do
       blog <- readIORef (fbLog fBrowser)
       blog `shouldSatisfy` (any ("upload:" `T.isPrefixOf`))
       notified <- readIORef (rigNotified rig)
-      length notified `shouldBe` 1
+      length notified `shouldBe` 3
+
+  describe "approval" $ do
+    it "a scheduled run only queues jobs; it sends nothing" $ withApplyRig $ \_rig deps applyDeps fApps fBrowser dot -> do
+      (model, _) <- fakeModel finderHappy
+      runApply deps {dModel = model} applyDeps dot (Job (dotId dot) Schedule Nothing)
+      listReviews (dStore deps) >>= (\r -> map rvCompany r `shouldBe` ["Acme", "Bravo"])
+      readIORef (faClaimsMade fApps) >>= (`shouldBe` ([] :: [JobRef]))
+      rows <- runRows deps dot
+      length (jobRows rows) `shouldBe` 0
+      blog <- readIORef (fbLog fBrowser)
+      blog `shouldSatisfy` (not . any (\l -> any (`T.isPrefixOf` l) ["click:", "type:", "upload:"]))
+
+    it "a job that is not approved is not applied to" $ withApplyRig $ \_rig deps applyDeps fApps _ dot -> do
+      (model, _) <- fakeModel (finderOne acmeRef)
+      runApply deps {dModel = model} applyDeps dot (Job (dotId dot) Manual Nothing)
+      [r] <- listReviews (dStore deps)
+      runApply deps {dModel = model} applyDeps dot (approvalJob dot (rvId r))
+      readIORef (faClaimsMade fApps) >>= (`shouldBe` ([] :: [JobRef]))
+
+    it "one approval is used once" $ withApplyRig $ \_rig deps applyDeps fApps _ dot -> do
+      (model, _) <- fakeModel (finderOne acmeRef)
+      runApply deps {dModel = model} applyDeps dot (Job (dotId dot) Manual Nothing)
+      [r] <- listReviews (dStore deps)
+      void (approveReview (dStore deps) (rvId r))
+      runApply deps {dModel = model} applyDeps dot (approvalJob dot (rvId r))
+      runApply deps {dModel = model} applyDeps dot (approvalJob dot (rvId r))
+      readIORef (faClaimsMade fApps) >>= (\made -> length made `shouldBe` 1)
+
+    it "a rejected job is not queued again" $ withApplyRig $ \_rig deps applyDeps _ _ dot -> do
+      (model, _) <- fakeModel (finderOne acmeRef)
+      runApply deps {dModel = model} applyDeps dot (Job (dotId dot) Manual Nothing)
+      [r] <- listReviews (dStore deps)
+      void (rejectReview (dStore deps) (rvId r))
+      (again, _) <- fakeModel (finderOne acmeRef)
+      runApply deps {dModel = again} applyDeps dot (Job (dotId dot) Manual Nothing)
+      listReviews (dStore deps) >>= (`shouldBe` [])
 
   describe "claim refused" $ do
     it "no job run row, report line 'not claimed: Already recorded as applied.'" $ withApplyRig $ \rig deps applyDeps fApps _ dot -> do
       writeIORef (faClaimScript fApps) [(acmeRef, ClaimRefused "Already recorded as applied.")]
       (model, _) <- fakeModel (finderOne acmeRef)
       runApply deps {dModel = model} applyDeps dot (Job (dotId dot) Manual Nothing)
+      approveAll deps {dModel = model} applyDeps dot
       rows <- runRows deps dot
       length (jobRows rows) `shouldBe` 0
-      fromMaybe "" (runOutput (finderRow rows)) `shouldSatisfy` (("not claimed: Already recorded as applied. Acme " <> emDash <> " Backend Developer") `T.isInfixOf`)
-      readIORef (rigNotified rig) >>= (`shouldBe` ([] :: [(Text, Text)]))
+      inboxText deps >>= (`shouldSatisfy` (("not claimed: Already recorded as applied. Acme " <> emDash <> " Backend Developer") `T.isInfixOf`))
+      readIORef (rigNotified rig) >>= (\n -> map fst n `shouldSatisfy` (not . any ("application sent" `T.isSuffixOf`)))
 
   describe "job run ends without application_finish" $ do
-    it "appsFinish FFailed (retry) with Nothing" $ withApplyRig $ \_rig deps applyDeps fApps _ dot -> do
+    it "appsFinish FFailed with Nothing, no retry queued" $ withApplyRig $ \_rig deps applyDeps fApps _ dot -> do
       (model, fm) <- fakeModel (finderOne acmeRef)
       writeIORef (fmJobQueue fm) [say "done"]
       runApply deps {dModel = model} applyDeps dot (Job (dotId dot) Manual Nothing)
+      approveAll deps {dModel = model} applyDeps dot
       fins <- readIORef (faFinishLog fApps)
-      fins `shouldSatisfy` (any (\(k, s, n, u) -> s == FFailed && n == "Run ended before the result was recorded (step limit or error, no submit recorded). Recorded as failed; will retry." && u == Nothing && k == companyTitleKey "Acme" "Backend Developer"))
-      rows <- runRows deps dot
-      fromMaybe "" (runOutput (finderRow rows)) `shouldSatisfy` (("failed Acme " <> emDash <> " Backend Developer") `T.isInfixOf`)
+      fins `shouldSatisfy` (any (\(k, s, n, u) -> s == FFailed && n == "Run ended before the result was recorded (step limit or error, no submit recorded). Recorded as failed. No retry unless you approve it again." && u == Nothing && k == companyTitleKey "Acme" "Backend Developer"))
+      inboxText deps >>= (`shouldSatisfy` (("failed Acme " <> emDash <> " Backend Developer") `T.isInfixOf`))
+      listReviews (dStore deps) >>= (`shouldBe` [])
 
   describe "job model throws LlmError mid-run" $ do
     it "job row error, claim finished failed, finder row done with report" $ withApplyRig $ \_rig deps applyDeps fApps _ dot -> do
       (model, fm) <- fakeModel (finderOne acmeRef)
       writeIORef (fmJobError fm) (Just "Model crashed")
       runApply deps {dModel = model} applyDeps dot (Job (dotId dot) Manual Nothing)
+      approveAll deps {dModel = model} applyDeps dot
       rows <- runRows deps dot
       map runStatus (jobRows rows) `shouldBe` [Errored]
       runStatus (finderRow rows) `shouldBe` Done
-      fromMaybe "" (runOutput (finderRow rows)) `shouldSatisfy` (("failed Acme " <> emDash <> " Backend Developer") `T.isInfixOf`)
+      inboxText deps >>= (`shouldSatisfy` (("failed Acme " <> emDash <> " Backend Developer") `T.isInfixOf`))
       fins <- readIORef (faFinishLog fApps)
-      fins `shouldSatisfy` (any (\(_, s, n, _) -> s == FFailed && n == "Run ended before the result was recorded (step limit or error, no submit recorded). Recorded as failed; will retry."))
+      fins `shouldSatisfy` (any (\(_, s, n, _) -> s == FFailed && n == "Run ended before the result was recorded (step limit or error, no submit recorded). Recorded as failed. No retry unless you approve it again."))
 
   describe "report format" $ do
-    it "finder answer <=600 + Results + one line per candidate" $ withApplyRig $ \_rig deps applyDeps fApps _ dot -> do
+    it "finder answer <=600 + one line per queued candidate" $ withApplyRig $ \_rig deps applyDeps fApps _ dot -> do
       writeIORef (faClaimScript fApps) [(acmeRef, ClaimRefused "Already recorded as applied.")]
       (model, _) <- fakeModel
         [ calls
@@ -448,7 +504,7 @@ spec = describe "Apply" $ do
       runApply deps {dModel = model} applyDeps dot (Job (dotId dot) Manual Nothing)
       rows <- runRows deps dot
       let out = fromMaybe "" (runOutput (finderRow rows))
-          parts = T.splitOn "\n\nResults:\n" out
+          parts = T.splitOn "\n\nWaiting for your approval:\n" out
       length parts `shouldBe` 2
       let (firstPart, restPart) = case parts of
             (a : b : _) -> (a, b)

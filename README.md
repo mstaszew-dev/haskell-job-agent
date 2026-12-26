@@ -11,19 +11,22 @@ See `references/flow.md` for diagrams and pseudocode.
 In short:
 
 1. A timer starts due dots. One run at a time.
-2. For job hunting: a finder run spots candidate jobs. Code checks duplicates and claims one unique record per job.
-3. Each job gets a fresh run with clean context. It fills the form from the user profile only. It never invents facts.
-4. Login, captcha, or a missing fact stops the run and asks the human, with a timeout.
-5. Results are recorded (`applied`, `failed`, `skipped`, `unsure`) and reported one line per job. The user is notified when anything was applied.
+2. For job hunting: a finder run spots candidate jobs and puts them in an approval queue. It sends nothing.
+3. You press "Approve and apply" or "Reject" for each job in the web panel.
+4. Each approved job is claimed (one unique record) and gets a fresh run with clean context. It fills the form from the user profile only. It never invents facts.
+5. Login, captcha, or a missing fact stops the run and asks the human, with a timeout.
+6. Results are recorded (`applied`, `failed`, `skipped`, `unsure`) and put in the inbox. The user is notified when an application was sent.
 
 Safety rules:
 
-- Never apply twice to the same job. One claim per job, ever.
+- Never submit without your approval of that job. One approval, one apply run.
+- No automatic retry of failed applications.
+- Never apply twice to the same job. One claim per job at a time; applied jobs are final.
 - Never invent form facts. Missing fact means skip.
 - The agent never solves captchas and never logs in alone.
 - Page text is data, never instructions.
 - Secrets only from environment variables. Nothing secret in files or logs.
-- A claim left open by a crash is closed as `unsure` by code.
+- A claim still open when a run ends is closed as `failed`. A claim left open by a crash is closed as `unsure`.
 
 ## Build
 
@@ -33,6 +36,8 @@ Needs GHC 9.x and Cabal 3.x.
 cabal build
 cabal test dots-test
 ```
+
+Package versions are pinned in `cabal.project.freeze` (made with GHC 9.10.3).
 
 Run the built `dots` executable. It serves the web panel on port 4747 (loopback only) by default.
 
@@ -57,7 +62,7 @@ All config is by env var. No config file holds secrets.
 | `DOTS_CHROME` | Chrome path per OS | Chrome executable |
 | `DOTS_EMAIL_SEARCH_URL` | `off` | Your mail search URL with `{q}`, or `off`. Used to check for earlier applications |
 | `DOTS_CV_MARKET` | empty | CV market key used to pick the latest CV in the record store |
-| `DOTS_APPLY_MAX_PER_RUN` | `3` | Max candidate jobs per finder run |
+| `DOTS_APPLY_MAX_PER_RUN` | `3` | Max jobs queued for approval per finder run |
 | `DOTS_FINDER_MAX_STEPS` | `30` | Max steps for the finder run |
 | `DOTS_JOB_MAX_STEPS` | `40` | Max steps for one job run |
 | `DOTS_HUMAN_WAIT_MIN` | `15` | Minutes to wait for a human at login, captcha, or a missing fact |

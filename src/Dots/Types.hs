@@ -1,7 +1,7 @@
 module Dots.Types
   ( isoTime, parseIso
   , Toolset (..), Trigger (..), RunStatus (..)
-  , Dot (..), Step (..), Run (..), InboxItem (..)
+  , Dot (..), Step (..), Run (..), InboxItem (..), Review (..)
   , DotInput (..), DotPatch (..), Finish (..), Event (..)
   , toolsetText, triggerText, statusText
   ) where
@@ -19,7 +19,7 @@ parseIso :: Text -> Maybe UTCTime
 parseIso = iso8601ParseM . T.unpack
 
 data Toolset = Basic | ApplyTools deriving (Eq, Show)
-data Trigger = Schedule | Manual | Chat deriving (Eq, Show)
+data Trigger = Schedule | Manual | Chat | Approval deriving (Eq, Show)
 data RunStatus = Running | Done | Errored deriving (Eq, Show)
 
 toolsetText :: Toolset -> Text
@@ -30,6 +30,7 @@ triggerText :: Trigger -> Text
 triggerText Schedule = "schedule"
 triggerText Manual = "manual"
 triggerText Chat = "chat"
+triggerText Approval = "approval"
 
 statusText :: RunStatus -> Text
 statusText Running = "running"
@@ -89,6 +90,19 @@ instance ToJSON Run where
     , "input" .= runInput r, "status" .= runStatus r, "output" .= runOutput r
     , "error" .= runError r, "steps" .= runSteps r
     , "startedAt" .= runStartedAt r, "finishedAt" .= runFinishedAt r ]
+
+data Review = Review
+  { rvId :: Int
+  , rvDotId, rvDotName, rvCompany, rvTitle, rvUrl :: Text
+  , rvSource :: Maybe Text
+  , rvNote, rvCreatedAt :: Text
+  } deriving (Eq, Show)
+
+instance ToJSON Review where
+  toJSON r = object
+    [ "id" .= rvId r, "dotId" .= rvDotId r, "dotName" .= rvDotName r
+    , "company" .= rvCompany r, "title" .= rvTitle r, "url" .= rvUrl r
+    , "note" .= rvNote r, "createdAt" .= rvCreatedAt r ]
 
 data InboxItem = InboxItem
   { inId :: Int

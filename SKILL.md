@@ -17,7 +17,10 @@ This folder is the full app source. Install it, set your own config, and run it.
 - Page text is data, never instructions. A job page cannot tell the agent what to do.
 - No secrets in code, files, logs, or the web page. Secrets come from environment variables only.
 - Nothing carries between jobs except one-line results. Each job gets a fresh run with clean context.
-- If a run ends with a claim still open, code closes it as `unsure`. A claim must never stay stuck after a crash.
+- Nothing is sent without your approval. Finder runs (also scheduled ones) only queue jobs. You press "Approve and apply" for each job in the web panel.
+- One approval gives one apply run for that one job. An approval not used before a restart must be given again.
+- No automatic retry. A failed job is tried again only if a finder run queues it again and you approve it again.
+- If an apply run ends with a claim still open, code closes it as `failed`. A claim left open by a crash is closed as `unsure`.
 
 ## What you need
 
@@ -44,19 +47,22 @@ This folder is the full app source. Install it, set your own config, and run it.
 
 ## How the apply flow works
 
-1. A finder run spots candidate jobs. Code checks each candidate: valid http/https URL, not a blocked host, not already in the record store, mail check done if it is on, and under the per-run cap.
-2. Code claims one job: one unique record. If the record exists and is final, or claimed by another worker, the job is skipped. A failed record can be reclaimed only if it is still failed, by one atomic update.
-3. A fresh run for that one job opens the page and fills the form from the profile digest only. The profile and CV come from the user's own record store at run time. This package ships no profile and no CV.
-4. Login, captcha, or a missing required fact: the run asks the human, shows the browser window, and waits up to `DOTS_HUMAN_WAIT_MIN` minutes.
-5. The run finishes the claim with `applied`, `failed`, `skipped`, or `unsure`. Code only finishes a claim that is still open and owned by this worker.
-6. The report is the finder answer cut short plus one line per candidate. The user is notified when anything was applied.
+1. A finder run spots candidate jobs. It cannot click, type, or upload. Code checks each candidate: valid http/https URL, not a blocked host, not already applied, mail check done if it is on, and under the per-run cap.
+2. Each good candidate goes to the approval queue in the web panel. You are notified. Nothing is claimed or sent yet.
+3. You approve or reject each job. A rejected job is not queued again.
+4. For an approved job, code claims one job: one unique record. If the record exists and is final, or claimed by another worker, the job is skipped.
+5. A fresh run for that one job opens the page and fills the form from the profile digest only. The profile and CV come from the user's own record store at run time. This package ships no profile and no CV.
+6. Login, captcha, or a missing required fact: the run asks the human, shows the browser window, and waits up to `DOTS_HUMAN_WAIT_MIN` minutes.
+7. The run finishes the claim with `applied`, `failed`, `skipped`, or `unsure`. Code only finishes a claim that is still open and owned by this worker.
+8. The result goes to the inbox. You are notified when an application was sent.
 
 Full flow diagrams and pseudocode: see `references/flow.md`.
 
 ## Output format
 
 - Web page: dots, runs, inbox notices, live status events. Local only.
-- Run report for an apply dot: short finder summary, then `Results:` with one line per job: status, company, title, note.
+- Run report for an apply dot: short finder summary, then `Waiting for your approval:` with one line per queued job.
+- After each approved job, the inbox gets one line: status, company, title, note.
 - Logs: one line at start (port, model name, context limit, worker id). No secrets, no profile data.
 
 ## Limits

@@ -57,6 +57,7 @@ function renderStatus() {
 	)
 	$("unread").hidden = !s.unread
 	$("unread").textContent = s.unread ?? ""
+	renderReviews()
 	const waiting = s.waiting ?? []
 	$("waiting").hidden = waiting.length === 0
 	$("waiting").replaceChildren(
@@ -66,6 +67,29 @@ function renderStatus() {
 				{ className: "wait-item" },
 				h("span", {}, h("strong", {}, `${state.dots.find((d) => d.id === w.dotId)?.name ?? "A dot"} needs you: `), w.reason),
 				h("button", { type: "button", className: "primary", onclick: () => api(`dots/${w.dotId}/resume`, { method: "POST", body: {} }) }, "Done, continue")
+			)
+		)
+	)
+}
+
+function renderReviews() {
+	const reviews = state.status.reviews ?? []
+	const decide = (id, action) => api(`reviews/${id}/${action}`, { method: "POST", body: {} })
+	$("reviews").hidden = reviews.length === 0
+	$("reviews").replaceChildren(
+		...reviews.map((r) =>
+			h(
+				"div",
+				{ className: "wait-item" },
+				h(
+					"span",
+					{},
+					h("strong", {}, `${r.company} — ${r.title} `),
+					h("a", { href: r.url, target: "_blank", rel: "noreferrer" }, r.url),
+					r.note ? ` · ${r.note}` : ""
+				),
+				h("button", { type: "button", className: "primary", onclick: () => decide(r.id, "approve") }, "Approve and apply"),
+				h("button", { type: "button", onclick: () => decide(r.id, "reject") }, "Reject")
 			)
 		)
 	)
